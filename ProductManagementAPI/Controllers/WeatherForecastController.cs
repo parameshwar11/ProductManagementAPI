@@ -8,7 +8,7 @@ namespace ProductManagementAPI.Controllers
     {
         private static readonly string[] Summaries = new[]
         {
-            "Param", "Shital123345", "Panchal", "Bangalore", "Bhalki",  "Bidar123", "Balmy", "Hot", "Sweltering", "Scorching"
+            "Param", "Hydrebad", "Bangalore", "Bhalki",  "Bidar123", "Balmy", "Hot", "Sweltering", "Scorching"
         };
 
         private readonly ILogger<WeatherForecastController> _logger;
