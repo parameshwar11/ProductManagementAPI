@@ -27,7 +27,7 @@ jobs:
         run: dotnet build --configuration Release
 
       - name: dotnet publish
-        run: dotnet publish --configuration Release --output "${{ github.workspace }}/myapp"
+        run: dotnet publish ./ProductManagementAPI/ProductManagementAPI.csproj --configuration Release --output myapp
 
       - name: Upload artifact for deployment job
         uses: actions/upload-artifact@v4
