@@ -1,170 +1,147 @@
-# Build and Push the Docker image to Azure Container Registry
+#Build and Push the Docker image to Azure Conatiner Registry
+#Name displayed on the GitHub Actions  page for this workflow
 name: Build and Push Docker Image to Azure ACR
 
 on:
   push:
     branches:
       - master
-
-  # Allow manual execution from GitHub Actions
-  workflow_dispatch:
-
-# Permissions required by this workflow
+#also allow the workflow to be started manually from the github actions page workflow_dispatch
+#permissions required by this workflow 
 permissions:
-  # Allow GitHub Actions to read repository source code
+#allow the workflow to read the source code from the repository
   contents: read
-
-  # Allow GitHub Actions to request a temporary OIDC token
-  # for secure authentication with Microsoft Azure
+  
+#allow Github Actions to request a temparary OIDC token
+#for secure authentication with microsoft azure
   id-token: write
 
-# Reusable values available to every job and step
+#Resuable values available to every job and step in this flow 
+
 env:
-  # Azure Container Registry resource name
-  # Example: productmanagementacr
+#Values configured under GitHub repository variables
+#Azure container registry resurce name 
   ACR_NAME: ${{ vars.ACR_NAME }}
-
-  # Complete ACR login server
-  # Example: productmanagementacr.azurecr.io
-  ACR_LOGIN_SERVER: ${{ vars.AZURE_CONTAINER_REGISTRY }}
-
-  # Docker image repository name
-  # Example: productmanagementapi
+#Complete ACR Login server address
+  ACR_LOGIN_SERVER : ${{ vars.AZURE_CONTAINER_REGISTRY }}
+#Name of Docker Image repository inside the ACR
   IMAGE_NAME: ${{ vars.IMAGE_NAME }}
-
-  # Dockerfile location
+#Docker Configration
+#Location of the docker file in the GitHub Repository
   DOCKERFILE_PATH: ./ProductManagementApi/Dockerfile
-
-  # Docker build context
-  BUILD_CONTEXT: ./ProductManagementApi
+#Folder containing the files docker can use while building image
+  BUILD_CONTEXT : ./ProductManagementApi
 
 jobs:
-
   build-and-push:
-
-    name: Build and Push Docker Image
-
-    # GitHub-hosted runner
+    #Job name dislayed on the GitHub Actions Page
+    name : Build and Push Docker Image
+    
+    #Runs this job on temparary GitHub Hosted ubuntu machine
     runs-on: ubuntu-latest
 
     steps:
 
-      # ---------------------------------------------------------
-      # Step 1: Checkout source code
-      # ---------------------------------------------------------
+      # Step 1.Download the repository source code to the GitHub runner
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-
-      # ---------------------------------------------------------
-      # Step 2: Login to Azure using OIDC
-      # ---------------------------------------------------------
+      # Step 2. Login to Azure using OIDC or Authenticate with Microsoft Azure 
+      #GitHub create a temparary OIDC token and presents it to azure.background.background
+      #Azure verifies the OIDC token against the federared credentials configured for the 
+      #user-assigned managed identity
+      #after azure/login succeeds, the workflow is authenticated with azure
+      #as the user-assigned managed identity.
       - name: Azure Login
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      # Step 3. Request a short-lived access token for ACR using used assigned managed identity
+      - name : Get the temparary ACR access Token
+      
+         # id give this step a unique internal identifier
+         # This id is used by later steps to refere to outputs created by this step
+         # steps.<step-id>.outputs.<output-name>background
+         # In the next step, the token will be accessed as
+         # steps.acr-token.ouputs.token
+         id: acr_token
+         
+         #Run the commands below using the Bash command-line shell.
+         shell: bash
 
-      # ---------------------------------------------------------
-      # Step 3: Verify Azure authentication
-      # ---------------------------------------------------------
-      - name: Verify Azure Login
+         #The run keyword tells GitHub to execute shell commands.
+         #The | symbol allows us to write multiple commands on separate lines.
+         #All the lines in this block run together.
+         run:
+           #stop the script when :
+           # -a command fails 
+           # -an undefined variable is used
+           # -a command inside a pipeline fails
+           set -eua pipefail
+
+           #Authenticate with ACR using the managed identity resource and return 
+           # a temparary access token 
+           # --name: Specifies the Azure Container Registry resource name
+           # --expose-token: Requests a temparary ACR access token
+           # --query accessToken : Selects only the accessToken property from the Azure CLI response.
+           # --output tsv: Returns the selected token as plain text without JSON formatting\
+           ACR_TOKEN = $(az acr login\
+                  --name "$ACR_NAME"\
+                  --expose-token \
+                  --output tsv \
+           #Hide the token if it appers in the GitHUb Actions logs
+           echo "::add-mask::$ACR_TOKEN"
+
+           # Save the token as an ouput of this step so the next step can use it 
+           echo "token=$ACR_TOKEN" >> "$GITHUB_OUPUT"
+      # Step 4: Sign the Docker client into ACR using the temparary oken 
+      #obtained in the previous steps
+      -name: docker/login-action@v4
+       uses: docker/login-actions@v4
+       with:
+         #ACR server to which Docker will connect 
+         registry: ${{env.AZURE_CONTAINER_REGISTRY}}
+
+         #Fixed placeholder username required when using the exposed ACR access token 
+         #This is not an actual Azure or ACR username
+         username: 0000000-0000-0000-0000000000
+
+         #Temparary ACR Token generated using the managed identity in the previous step 
+         # This is not a permanant password 
+         password: ${{steps.acr-token.outputs.token}}
+
+      # Step 5: Configure Docker Buildx, which is used to build and push the image 
+      -name: Set up Docker Buildx
+       uses: docker.setup-build-actions@v4
+
+      # Step 6: Build the Docker image and push it to ACR
+      -name: Build and push Docker image
+       uses: docker/build-push-action@v7
+       with:
+         #Folder used as the Docker build context
+         #Docker can access files only form this folder
+         # and its subfolders during the build
+         context: ${{ env.DOCKERFILE_PATH}}
+
+         #Dockerfile used to build the SP.NET Core Web API image
+         file: ${{env.DOCKERFILE_PATH}}
+         # Push the image to ACR after build succeds
+         push: true
+
+        #Push the same Docker image with two tags
+        # 1. latest identifies the newest successful image
+        # 2. github.sha identifies the exact Git committ  used to build it
+        tags : |
+         ${{ env.AZURE_CONTAINER_REGISTRY }} /$ {{env.IMAGE_NAME}}:latest
+         ${{ env.AZURE_CONTAINER_REGISTRY }} /$ {{env.IMAGE_NAME}}:${{github.sha}}
+       
+           
+   
+      # Step 7. Show image information
+      - name: Show Docker image
         run: |
-          echo "Azure login successful"
-
-          az account show \
-            --query "{Subscription:name, SubscriptionId:id, TenantId:tenantId}" \
-            --output table
-
-
-      # ---------------------------------------------------------
-      # Step 4: Verify Azure Container Registry
-      # ---------------------------------------------------------
-      - name: Verify Azure Container Registry
-        run: |
-          echo "ACR Name: $ACR_NAME"
-          echo "ACR Login Server: $ACR_LOGIN_SERVER"
-          echo "Image Name: $IMAGE_NAME"
-
-          az acr show \
-            --name "$ACR_NAME" \
-            --query "{Name:name, LoginServer:loginServer}" \
-            --output table
-
-
-      # ---------------------------------------------------------
-      # Step 5: Login to Azure Container Registry
-      # ---------------------------------------------------------
-      - name: Login to ACR
-        run: |
-          az acr login --name "$ACR_NAME"
-
-
-      # ---------------------------------------------------------
-      # Step 6: Setup Docker Buildx
-      # ---------------------------------------------------------
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-
-      # ---------------------------------------------------------
-      # Step 7: Build and Push Docker Image
-      # ---------------------------------------------------------
-      - name: Build and Push Docker Image
-        uses: docker/build-push-action@v6
-        with:
-
-          # Docker build context
-          context: ${{ env.BUILD_CONTEXT }}
-
-          # Dockerfile location
-          file: ${{ env.DOCKERFILE_PATH }}
-
-          # Push image to ACR
-          push: true
-
-          # Docker image tags
-          tags: |
-            ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:latest
-            ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
-
-
-      # ---------------------------------------------------------
-      # Step 8: Verify Repository was created in ACR
-      # ---------------------------------------------------------
-      - name: Verify ACR Repository
-        run: |
-          echo "Checking ACR repository..."
-
-          az acr repository list \
-            --name "$ACR_NAME" \
-            --output table
-
-
-      # ---------------------------------------------------------
-      # Step 9: Verify Docker image tags
-      # ---------------------------------------------------------
-      - name: Verify ACR Image Tags
-        run: |
-          echo "Checking image tags..."
-
-          az acr repository show-tags \
-            --name "$ACR_NAME" \
-            --repository "$IMAGE_NAME" \
-            --output table
-
-
-      # ---------------------------------------------------------
-      # Step 10: Display image information
-      # ---------------------------------------------------------
-      - name: Show Docker Image Information
-        run: |
-          echo "Docker image pushed successfully!"
-          echo ""
-          echo "Latest image:"
-          echo "$ACR_LOGIN_SERVER/$IMAGE_NAME:latest"
-          echo ""
-          echo "Commit image:"
-          echo "$ACR_LOGIN_SERVER/$IMAGE_NAME:${GITHUB_SHA}"
+          echo "Docker image pushed successfully"
+          echo "${{ env.AZURE_CONTAINER_REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}"
