@@ -1,5 +1,5 @@
 #Build and Push the Docker image to Azure Conatiner Registry
-#Name displayed on the GitHub Actions  page for this workflow
+#Name displayed on the GitHub Actions  page for this workflow 
 name: Build and Push Docker Image to Azure ACR
 
 on:
